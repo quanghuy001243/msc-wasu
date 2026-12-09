@@ -1,0 +1,103 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== Gmail quản trị (viết thường) — phải trùng ADMIN_EMAILS trong index.html =====
+    function adminEmails() { return ['quanghuy001243@gmail.com']; }
+
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function myEmail() { return request.auth.token.email.lower(); }
+    function isAdmin() { return signedIn() && myEmail() in adminEmails(); }
+    function allowed() {
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/allow/$(myEmail())));
+    }
+    function isSelf(uid) { return signedIn() && request.auth.uid == uid; }
+    function memberDoc(uid) { return /databases/$(database)/documents/members/$(uid); }
+    // Người đang đăng nhập là quản lý duyệt của phòng ban mà uid thuộc về (không phải chính mình)
+    function manages(uid) {
+      return allowed() && request.auth.uid != uid
+        && exists(memberDoc(uid))
+        && exists(/databases/$(database)/documents/departments/$(get(memberDoc(uid)).data.deptId))
+        && request.auth.uid in get(/databases/$(database)/documents/departments/$(get(memberDoc(uid)).data.deptId)).data.get('managerIds', []);
+    }
+    function apprDoc(uid, p) { return /databases/$(database)/documents/approvals/$(uid)/months/$(p); }
+    function planApproved(uid, p) {
+      return exists(apprDoc(uid, p)) && get(apprDoc(uid, p)).data.get('plan', {}).get('state', '') == 'approved';
+    }
+    function reviewApproved(uid, p) {
+      return exists(apprDoc(uid, p)) && get(apprDoc(uid, p)).data.get('review', {}).get('state', '') == 'approved';
+    }
+    function apprPart(uid, p, part) {
+      return exists(apprDoc(uid, p)) ? get(apprDoc(uid, p)).data.get(part, {}) : {};
+    }
+    // Đã gửi duyệt mà chưa bị quản lý trả lại (đúng lần gửi đó) thì khóa
+    function sentLocked(uid, p, statusF, revF, part) {
+      return resource != null && resource.data.get(statusF, '') == 'submitted'
+        && !(apprPart(uid, p, part).get('state', '') == 'returned'
+             && apprPart(uid, p, part).get('rev', -1) == resource.data.get(revF, 0));
+    }
+    function same(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+    function oldOr(field, dflt) { return resource == null ? dflt : resource.data.get(field, dflt); }
+
+    // Danh sách Gmail được vào app
+    match /allow/{email} {
+      allow get: if signedIn() && (email == myEmail() || isAdmin());
+      allow list, write: if isAdmin();
+    }
+
+    // Hồ sơ tên hiển thị
+    match /users/{uid} {
+      allow read: if allowed();
+      allow write: if allowed() && isSelf(uid)
+        && request.resource.data.keys().hasOnly(['name', 'email', 'photo', 'lastLogin'])
+        && request.resource.data.email == myEmail();
+    }
+
+    // Cách tính điểm
+    match /settings/{id} {
+      allow read: if allowed();
+      allow write: if isAdmin();
+    }
+
+    match /departments/{id} {
+      allow read: if allowed();
+      allow write: if isAdmin();
+    }
+
+    match /members/{uid} {
+      allow read: if allowed();
+      // Nhân viên tự tham gia phòng ban 1 lần; sau đó chỉ quản trị đổi được phòng ban
+      allow create: if isAdmin() || (allowed() && isSelf(uid)
+        && request.resource.data.keys().hasOnly(['deptId', 'title', 'joinedAt'])
+        && exists(/databases/$(database)/documents/departments/$(request.resource.data.deptId)));
+      allow update: if isAdmin() || (allowed() && isSelf(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title']));
+      allow delete: if isAdmin();
+    }
+
+    // Kế hoạch & tự đánh giá của nhân viên
+    match /plans/{uid}/months/{p} {
+      allow read: if isSelf(uid) && allowed() || manages(uid) || isAdmin();
+      allow create, update: if allowed() && isSelf(uid)
+        && request.resource.data.uid == uid
+        // Đã gửi kế hoạch: khóa cho tới khi quản lý trả lại
+        && (!sentLocked(uid, p, 'planStatus', 'planRev', 'plan') || same(['items', 'planStatus', 'planRev', 'planSubmittedAt']))
+        // Đã gửi tự đánh giá: khóa cho tới khi quản lý trả lại
+        && (!sentLocked(uid, p, 'reviewStatus', 'reviewRev', 'review') || same(['review', 'selfComment', 'reviewStatus', 'reviewRev', 'reviewSubmittedAt']))
+        // Kế hoạch đã duyệt: khóa đầu việc
+        && (!planApproved(uid, p) || request.resource.data.get('items', []) == oldOr('items', []))
+        // Kết quả đã duyệt: khóa phần tự đánh giá
+        && (!reviewApproved(uid, p) || (request.resource.data.get('review', {}) == oldOr('review', {})
+             && request.resource.data.get('selfComment', '') == oldOr('selfComment', '')));
+      allow delete: if isAdmin();
+    }
+
+    // Quyết định duyệt — chỉ quản lý của phòng ban hoặc quản trị, không tự duyệt cho mình
+    match /approvals/{uid}/months/{p} {
+      allow read: if isSelf(uid) && allowed() || manages(uid) || isAdmin();
+      allow write: if (manages(uid) || isAdmin()) && request.auth.uid != uid;
+    }
+  }
+}
