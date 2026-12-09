@@ -240,7 +240,7 @@ function summaryHtml(items,results,adj,final,labelScore){
 function myDeptsManaged(){return Object.entries(S.depts).filter(([,d])=>(d.managerIds||[]).includes(S.me)).map(([id])=>id)}
 function isManager(){return S.isAdmin||myDeptsManaged().length>0}
 function managesUid(uid){const m=S.members[uid];return !!(m&&S.depts[m.deptId]&&(S.depts[m.deptId].managerIds||[]).includes(S.me))}
-function scopeUids(){const mine=myDeptsManaged();return Object.entries(S.members).filter(([uid,m])=>uid!==S.me&&(S.isAdmin||mine.includes(m.deptId))).map(([uid])=>uid)}
+function scopeUids(){const mine=myDeptsManaged();return Object.entries(S.members).filter(([uid,m])=>S.isAdmin||(uid!==S.me&&mine.includes(m.deptId))).map(([uid])=>uid)}
 function deptName(id){return(S.depts[id]&&S.depts[id].name)||"Chưa có phòng ban"}
 
 /* ---------- điều hướng ---------- */
@@ -481,7 +481,7 @@ function adjEditor(items,rs){
     return `<tr><td>${tag(s)}</td><td><strong>${esc(it.title)}</strong></td><td class="num">${pg==null?"–":pg+"%"}</td><td class="num"><input class="sm" type="number" min="0" max="100" step="5" inputmode="numeric" data-adj="${it.id}" value="${v==null?"":v}" aria-label="${s.code}: phần trăm quản lý xác nhận"></td></tr>`}).join("")}</tbody></table></div>`}
 function renderDetail(){
   const{uid,period}=S.detail,e=S.team[uid+"__"+period]||{},p=e.p,a=e.a,st=stateOf(p,a),m=S.members[uid]||{};
-  const canAct=uid!==S.me&&(S.isAdmin||managesUid(uid));
+  const canAct=S.isAdmin||(uid!==S.me&&managesUid(uid));
   let content="",actions="";const its=itemsFor(p,a);
   if(st==="plan_pending"){content=`<h2>Kế hoạch chờ duyệt</h2><p class="small muted" style="margin:0">Gửi lúc ${esc(dt(p.planSubmittedAt))}. Sau khi duyệt, nhân viên không sửa được nội dung kế hoạch.</p>${itemsTable(p.items||[],null)}`;actions="plan"}
   else if(st==="review_pending"){const rs=p.review||{};content=`<h2>Tự đánh giá chờ duyệt</h2><p class="small muted" style="margin:0">Gửi lúc ${esc(dt(p.reviewSubmittedAt))}.</p><div id="d-sum">${summaryHtml(its,rs,canAct?S.adj:null,null,canAct?"% KPI sẽ chốt":"% KPI dự kiến")}</div>${itemsTable(its,rs)}${p.selfComment?`<div><div class="label">Tự nhận xét</div><p style="margin:4px 0 0;white-space:pre-wrap">${esc(p.selfComment)}</p></div>`:""}`;actions="review"}

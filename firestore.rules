@@ -94,10 +94,10 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Quyết định duyệt — chỉ quản lý của phòng ban hoặc quản trị, không tự duyệt cho mình
+    // Quyết định duyệt — quản lý của phòng ban (không tự duyệt cho mình) hoặc quản trị (được duyệt cả phiếu của mình)
     match /approvals/{uid}/months/{p} {
       allow read: if isSelf(uid) && allowed() || manages(uid) || isAdmin();
-      allow write: if (manages(uid) || isAdmin()) && request.auth.uid != uid;
+      allow write: if isAdmin() || manages(uid);
     }
   }
 }
